@@ -1,0 +1,68 @@
+{
+  "mode": "mock",
+  "serial": {
+    "port": "/dev/ttyUSB0",
+    "baudrate": 9600,
+    "timeout": 1.0,
+    "slave_address": 1
+  },
+  "presets": [
+    {
+      "id": 1,
+      "name": "Eco Low",
+      "rpm": 1200,
+      "estimated_watts": 110
+    },
+    {
+      "id": 2,
+      "name": "Medium Clean",
+      "rpm": 2200,
+      "estimated_watts": 450
+    },
+    {
+      "id": 3,
+      "name": "High Filter",
+      "rpm": 2800,
+      "estimated_watts": 850
+    },
+    {
+      "id": 4,
+      "name": "Max Priming",
+      "rpm": 3450,
+      "estimated_watts": 1500
+    }
+  ],
+  "schedules": [
+    {
+      "id": "sched_1",
+      "name": "Morning Run",
+      "start_time": "08:00",
+      "end_time": "12:00",
+      "rpm": 2200,
+      "enabled": true
+    },
+    {
+      "id": "sched_2",
+      "name": "Afternoon Circulation",
+      "start_time": "13:00",
+      "end_time": "17:00",
+      "rpm": 1200,
+      "enabled": true
+    }
+  ],
+  "override": {
+    "active": true,
+    "rpm": 0,
+    "duration_minutes": 0,
+    "start_time": 1781906733.5616736
+  },
+  "pump_state": {
+    "running": false,
+    "current_rpm": 0,
+    "target_rpm": 0,
+    "power_watts": 0,
+    "mode": "Manual Override",
+    "connected": true,
+    "controller_type": "Mock (Simulated)"
+  }
+}

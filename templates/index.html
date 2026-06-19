@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>GreenLink Pool Pump Controller</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        /* Modern backdrop and custom touches */
+        body {
+            background-color: #0f172a; /* Slate 900 */
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            color: #f8fafc;
+        }
+        /* Pulse animations for running states */
+        .pulse-green {
+            animation: pulse-green-keyframes 2s infinite;
+        }
+        @keyframes pulse-green-keyframes {
+            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
+            70% { transform: scale(1); box-shadow: 0 0 0 10px rgba(34, 197, 94, 0); }
+            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+        }
+        /* Custom progress bar styles */
+        .speed-arc-bg {
+            stroke: #1e293b;
+        }
+        .speed-arc {
+            stroke: #0ea5e9;
+            transition: stroke-dashoffset 0.8s ease;
+        }
+        .power-arc {
+            stroke: #eab308;
+            transition: stroke-dashoffset 0.8s ease;
+        }
+    </style>
+</head>
+<body class="min-h-screen pb-12">
+
+    <!-- Header Navigation -->
+    <header class="bg-slate-800 border-b border-slate-700 sticky top-0 z-40 shadow-md">
+        <div class="max-w-md mx-auto px-4 py-3 flex justify-between items-center">
+            <div class="flex items-center space-x-2">
+                <i class="fa-solid fa-water text-sky-400 text-2xl"></i>
+                <h1 class="text-xl font-bold tracking-tight text-white">GreenLink Pump</h1>
+            </div>
+            <div id="connection-badge" class="flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-700 text-slate-300">
+                <span class="h-2 w-2 rounded-full bg-slate-400"></span>
+                <span>Connecting...</span>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-md mx-auto px-4 mt-4 space-y-6">
+
+        <!-- LIVE TELEMETRY CARD -->
+        <section class="bg-slate-800 rounded-3xl p-6 shadow-xl border border-slate-700 relative overflow-hidden">
+            <div class="flex justify-between items-start mb-4">
+                <div>
+                    <h2 class="text-slate-400 text-xs uppercase tracking-wider font-semibold">Current State</h2>
+                    <p id="state-mode" class="text-sky-400 text-sm font-medium mt-0.5">Detecting mode...</p>
+                </div>
+                <span id="state-badge" class="px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-slate-700 text-slate-300">
+                    Stopped
+                </span>
+            </div>
+
+            <!-- Gauges Row -->
+            <div class="grid grid-cols-2 gap-4 py-2">
+                <!-- Speed Gauge -->
+                <div class="flex flex-col items-center justify-center bg-slate-900/50 rounded-2xl p-4 border border-slate-700/50">
+                    <div class="relative w-24 h-24 flex items-center justify-center">
+                        <svg class="absolute inset-0 w-full h-full transform -rotate-90">
+                            <circle cx="48" cy="48" r="40" stroke-width="6" fill="transparent" class="speed-arc-bg" />
+                            <circle id="speed-gauge" cx="48" cy="48" r="40" stroke-width="6" fill="transparent" class="speed-arc" stroke-dasharray="251.2" stroke-dashoffset="251.2" stroke-linecap="round" />
+                        </svg>
+                        <div class="text-center z-10">
+                            <span id="telemetry-rpm" class="text-2xl font-black text-white">0</span>
+                            <div class="text-[10px] text-slate-400 font-medium tracking-wide uppercase">RPM</div>
+                        </div>
+                    </div>
+                    <span class="text-xs text-slate-400 font-semibold mt-2"><i class="fa-solid fa-gauge-high mr-1 text-sky-400"></i> Speed</span>
+                </div>
+
+                <!-- Power Gauge -->
+                <div class="flex flex-col items-center justify-center bg-slate-900/50 rounded-2xl p-4 border border-slate-700/50">
+                    <div class="relative w-24 h-24 flex items-center justify-center">
+                        <svg class="absolute inset-0 w-full h-full transform -rotate-90">
+                            <circle cx="48" cy="48" r="40" stroke-width="6" fill="transparent" class="speed-arc-bg" />
+                            <circle id="power-gauge" cx="48" cy="48" r="40" stroke-width="6" fill="transparent" class="power-arc" stroke-dasharray="251.2" stroke-dashoffset="251.2" stroke-linecap="round" />
+                        </svg>
+                        <div class="text-center z-10">
+                            <span id="telemetry-watts" class="text-2xl font-black text-white">0</span>
+                            <div class="text-[10px] text-slate-400 font-medium tracking-wide uppercase">Watts</div>
+                        </div>
+                    </div>
+                    <span class="text-xs text-slate-400 font-semibold mt-2"><i class="fa-solid fa-bolt mr-1 text-yellow-500"></i> Power</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- QUICK PRESETS -->
+        <section class="space-y-3">
+            <h2 class="text-slate-400 text-xs uppercase tracking-wider font-bold px-1">Speed Presets</h2>
+            <div id="presets-container" class="grid grid-cols-2 gap-3">
+                <!-- Dynamically populated via JS -->
+                <div class="bg-slate-800 animate-pulse h-16 rounded-2xl border border-slate-700"></div>
+                <div class="bg-slate-800 animate-pulse h-16 rounded-2xl border border-slate-700"></div>
+            </div>
+        </section>
+
+        <!-- MANUAL CONTROLS -->
+        <section class="bg-slate-800 rounded-3xl p-5 shadow-xl border border-slate-700 space-y-4">
+            <h2 class="text-white text-base font-bold flex items-center"><i class="fa-solid fa-sliders mr-2 text-sky-400"></i> Manual Control</h2>
+            
+            <div class="space-y-4">
+                <!-- Speed Slider -->
+                <div>
+                    <div class="flex justify-between items-center mb-1">
+                        <label class="text-xs font-semibold text-slate-400">Custom RPM</label>
+                        <span id="custom-rpm-val" class="text-sm font-bold text-sky-400">1500 RPM</span>
+                    </div>
+                    <input type="range" id="custom-rpm" min="0" max="3450" step="50" value="1500" class="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-sky-500">
+                    <div class="flex justify-between text-[10px] text-slate-500 font-semibold mt-1">
+                        <span>0 RPM (Off)</span>
+                        <span>1800 RPM</span>
+                        <span>3450 RPM (Max)</span>
+                    </div>
+                </div>
+
+                <!-- Duration Select -->
+                <div>
+                    <label class="text-xs font-semibold text-slate-400 block mb-1">Override Duration</label>
+                    <select id="override-duration" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-sky-500">
+                        <option value="0">Run Indefinitely</option>
+                        <option value="15">15 Minutes</option>
+                        <option value="30">30 Minutes</option>
+                        <option value="60" selected>1 Hour</option>
+                        <option value="120">2 Hours</option>
+                        <option value="240">4 Hours</option>
+                        <option value="480">8 Hours</option>
+                    </select>
+                </div>
+
+                <!-- Control Buttons -->
+                <div class="grid grid-cols-2 gap-3 pt-1">
+                    <button id="btn-stop" class="bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded-2xl py-3 text-sm font-bold tracking-wide transition flex items-center justify-center space-x-1.5">
+                        <i class="fa-solid fa-circle-stop"></i>
+                        <span>STOP PUMP</span>
+                    </button>
+                    <button id="btn-apply" class="bg-sky-500 hover:bg-sky-600 text-white rounded-2xl py-3 text-sm font-bold tracking-wide transition shadow-lg shadow-sky-500/20 flex items-center justify-center space-x-1.5">
+                        <i class="fa-solid fa-play"></i>
+                        <span>SET SPEED</span>
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- SCHEDULES -->
+        <section class="bg-slate-800 rounded-3xl p-5 shadow-xl border border-slate-700 space-y-4">
+            <div class="flex justify-between items-center">
+                <h2 class="text-white text-base font-bold flex items-center">
+                    <i class="fa-solid fa-calendar-days mr-2 text-sky-400"></i> Active Schedules
+                </h2>
+                <button id="btn-add-sched-modal" class="text-xs font-bold text-sky-400 hover:text-sky-300 flex items-center space-x-1">
+                    <i class="fa-solid fa-circle-plus"></i>
+                    <span>Add</span>
+                </button>
+            </div>
+
+            <div id="schedules-list" class="space-y-3">
+                <!-- Dynamically populated -->
+                <div class="text-center py-6 text-sm text-slate-500">No schedules configured.</div>
+            </div>
+        </section>
+
+        <!-- HARDWARE SETTINGS -->
+        <section class="bg-slate-800 rounded-3xl p-5 shadow-xl border border-slate-700 space-y-4">
+            <button id="btn-toggle-settings" class="w-full flex justify-between items-center text-white text-base font-bold focus:outline-none">
+                <span class="flex items-center"><i class="fa-solid fa-gears mr-2 text-sky-400"></i> Hardware Settings</span>
+                <i id="settings-chevron" class="fa-solid fa-chevron-down text-slate-400 transition-transform"></i>
+            </button>
+
+            <div id="settings-content" class="hidden space-y-4 pt-2">
+                <!-- Mode Toggle -->
+                <div>
+                    <label class="text-xs font-semibold text-slate-400 block mb-1.5">Operation Mode</label>
+                    <div class="grid grid-cols-2 gap-2 bg-slate-900 p-1 rounded-xl border border-slate-700">
+                        <button id="mode-mock-btn" class="py-2 text-xs font-bold rounded-lg transition" onclick="selectSettingsMode('mock')">
+                            Simulated (Mock)
+                        </button>
+                        <button id="mode-serial-btn" class="py-2 text-xs font-bold rounded-lg transition" onclick="selectSettingsMode('serial')">
+                            Physical (RS232/485)
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Serial Inputs -->
+                <div id="serial-settings-group" class="space-y-3 pt-1">
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="text-xs font-semibold text-slate-400 block mb-1">Serial Port</label>
+                            <input type="text" id="serial-port" value="/dev/ttyUSB0" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-sky-500">
+                        </div>
+                        <div>
+                            <label class="text-xs font-semibold text-slate-400 block mb-1">Baud Rate</label>
+                            <select id="serial-baud" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-sky-500">
+                                <option value="2400">2400</option>
+                                <option value="4800">4800</option>
+                                <option value="9600" selected>9600</option>
+                                <option value="19200">19200</option>
+                                <option value="38400">38400</option>
+                                <option value="115200">115200</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="text-xs font-semibold text-slate-400 block mb-1">Modbus Slave Address</label>
+                        <input type="number" id="serial-addr" value="1" min="1" max="247" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-sky-500">
+                    </div>
+                </div>
+
+                <button id="btn-save-settings" class="w-full bg-slate-700 hover:bg-slate-600 text-white font-bold rounded-xl py-2.5 text-xs tracking-wider transition">
+                    SAVE & APPLY HARDWARE SETTINGS
+                </button>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- ADD SCHEDULE MODAL -->
+    <div id="schedule-modal" class="fixed inset-0 bg-black/60 z-50 flex items-center justify-center px-4 hidden">
+        <div class="bg-slate-800 rounded-3xl w-full max-w-sm border border-slate-700 p-6 shadow-2xl space-y-4">
+            <div class="flex justify-between items-center border-b border-slate-700 pb-3">
+                <h3 class="text-white text-base font-bold"><i class="fa-solid fa-clock text-sky-400 mr-1.5"></i> Add Schedule</h3>
+                <button id="btn-close-modal" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+            
+            <form id="schedule-form" class="space-y-4">
+                <input type="hidden" id="sched-form-id">
+                <div>
+                    <label class="text-xs font-semibold text-slate-400 block mb-1">Schedule Name</label>
+                    <input type="text" id="sched-name" required placeholder="e.g. Afternoon Circulation" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-sky-500">
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="text-xs font-semibold text-slate-400 block mb-1">Start Time</label>
+                        <input type="time" id="sched-start" required class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-sky-500">
+                    </div>
+                    <div>
+                        <label class="text-xs font-semibold text-slate-400 block mb-1">End Time</label>
+                        <input type="time" id="sched-end" required class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-sky-500">
+                    </div>
+                </div>
+                <div>
+                    <label class="text-xs font-semibold text-slate-400 block mb-1">Speed (RPM)</label>
+                    <input type="number" id="sched-rpm" required min="600" max="3450" value="1500" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-sky-500">
+                </div>
+                
+                <button type="submit" class="w-full bg-sky-500 hover:bg-sky-600 text-white font-bold rounded-xl py-3 text-sm tracking-wide transition shadow-lg shadow-sky-500/20">
+                    SAVE SCHEDULE
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Frontend Script Loading -->
+    <script src="/static/js/app.js"></script>
+</body>
+</html>
