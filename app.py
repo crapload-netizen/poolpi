@@ -1,7 +1,9 @@
+import os
 import time
 import uuid
 import logging
-from flask import Flask, jsonify, request, render_template
+import threading
+from flask import Flask, jsonify, request, render_template, redirect
 from config_manager import ConfigManager
 from pump_controller import MockPumpController, GreenLinkSerialController
 from scheduler import PumpScheduler
@@ -16,6 +18,36 @@ app = Flask(__name__)
 config_manager = ConfigManager()
 controller = None
 scheduler = None
+
+def start_http_redirect_server(http_port: int, https_port: int):
+    """
+    Starts a minimal background Flask application on the HTTP port
+    that immediately redirects all traffic to the secure HTTPS port.
+    """
+    redirect_app = Flask("http_redirect")
+    
+    @redirect_app.route("/", defaults={"path": ""})
+    @redirect_app.route("/<path:path>")
+    def redirect_to_https(path):
+        # Extract host (IP or domain name) and strip the port number if present
+        host = request.host.split(":")[0]
+        # Only append port if it's non-standard (not 443)
+        port_suffix = f":{https_port}" if https_port != 443 else ""
+        new_url = f"https://{host}{port_suffix}/{path}"
+        if request.query_string:
+            new_url += f"?{request.query_string.decode('utf-8')}"
+        return redirect(new_url, code=302)
+        
+    def run_server():
+        try:
+            logger.info(f"Starting HTTP redirect server on port {http_port} (redirecting to HTTPS port {https_port})...")
+            # Set use_reloader=False to prevent launching multiple server instances in threads
+            redirect_app.run(host="0.0.0.0", port=http_port, debug=False, use_reloader=False)
+        except Exception as e:
+            logger.error(f"Failed to start HTTP redirect server on port {http_port}: {e}")
+            
+    t = threading.Thread(target=run_server, name="RedirectServerThread", daemon=True)
+    t.start()
 
 def initialize_system():
     """
@@ -235,5 +267,57 @@ if __name__ == "__main__":
     # Perform initial start of background systems
     initialize_system()
     
-    # Host on 0.0.0.0 to make it accessible to phones/other devices on the same Wi-Fi network
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    # Load web configuration
+    web_cfg = config_manager.get("web", {})
+    http_port = int(web_cfg.get("http_port", 80))
+    https_port = int(web_cfg.get("https_port", 443))
+    ssl_enabled = bool(web_cfg.get("ssl_enabled", True))
+    
+    if ssl_enabled:
+        ssl_context = None
+        cert_path = web_cfg.get("ssl_cert_path")
+        key_path = web_cfg.get("ssl_key_path")
+        if cert_path and key_path and os.path.exists(cert_path) and os.path.exists(key_path):
+            logger.info(f"Enabling HTTPS with certificate {cert_path} and key {key_path}...")
+            ssl_context = (cert_path, key_path)
+        else:
+            logger.info("Enabling HTTPS with auto-generated adhoc self-signed certificate...")
+            ssl_context = "adhoc"
+            
+        try:
+            # Start HTTP (port 80) -> HTTPS (port 443) redirect server in background thread
+            start_http_redirect_server(http_port, https_port)
+            
+            # Start secure HTTPS server on the main thread
+            logger.info(f"Starting secure HTTPS web server on port {https_port}...")
+            app.run(host="0.0.0.0", port=https_port, ssl_context=ssl_context, debug=False, use_reloader=False)
+        except Exception as e:
+            # Catch PermissionError or Socket access error (e.g. Windows 10013) on low ports
+            err_str = str(e).lower()
+            if "permission" in err_str or "10013" in err_str or "access" in err_str:
+                fallback_http = 8080
+                fallback_https = 8443
+                logger.warning(
+                    f"Binding to ports {http_port}/{https_port} failed (access denied). "
+                    f"Falling back to non-privileged ports {fallback_http}/{fallback_https}... Error: {e}"
+                )
+                start_http_redirect_server(fallback_http, fallback_https)
+                app.run(host="0.0.0.0", port=fallback_https, ssl_context=ssl_context, debug=False, use_reloader=False)
+            else:
+                raise e
+    else:
+        try:
+            # If SSL is disabled, run the main dashboard directly on the HTTP port (no redirection)
+            logger.info(f"Starting standard HTTP web server on port {http_port} (HTTPS is disabled)...")
+            app.run(host="0.0.0.0", port=http_port, debug=False, use_reloader=False)
+        except Exception as e:
+            err_str = str(e).lower()
+            if "permission" in err_str or "10013" in err_str or "access" in err_str:
+                fallback_http = 8080
+                logger.warning(
+                    f"Binding to port {http_port} failed (access denied). "
+                    f"Falling back to non-privileged port {fallback_http}... Error: {e}"
+                )
+                app.run(host="0.0.0.0", port=fallback_http, debug=False, use_reloader=False)
+            else:
+                raise e

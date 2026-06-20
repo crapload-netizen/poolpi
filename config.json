@@ -1,5 +1,12 @@
 {
   "mode": "mock",
+  "web": {
+    "http_port": 80,
+    "https_port": 443,
+    "ssl_enabled": true,
+    "ssl_cert_path": null,
+    "ssl_key_path": null
+  },
   "serial": {
     "port": "/dev/ttyUSB0",
     "baudrate": 9600,
@@ -51,17 +58,17 @@
     }
   ],
   "override": {
-    "active": true,
-    "rpm": 0,
-    "duration_minutes": 0,
-    "start_time": 1781906733.5616736
+    "active": false,
+    "rpm": 2200,
+    "duration_minutes": 5,
+    "start_time": null
   },
   "pump_state": {
     "running": false,
     "current_rpm": 0,
     "target_rpm": 0,
     "power_watts": 0,
-    "mode": "Manual Override",
+    "mode": "Off (No Active Schedule)",
     "connected": true,
     "controller_type": "Mock (Simulated)"
   }

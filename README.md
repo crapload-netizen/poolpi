@@ -75,7 +75,56 @@ Run the Flask server:
 ```bash
 python app.py
 ```
-*Note: The app is configured to listen on all interfaces (`0.0.0.0`) on port `5000`.*
+*Note: The app is configured to listen on all interfaces (`0.0.0.0`) on the port configured in `config.json`.*
+
+---
+
+## 🔒 Port and HTTPS/SSL Configuration
+
+By default, the server is configured to run securely on standard web ports: **HTTP (Port `80`) automatically redirecting to HTTPS (Port `443`)**.
+
+You can fully customize your ports, protocols, and certificates in `config.json` inside the `"web"` section:
+
+```json
+  "web": {
+    "http_port": 80,
+    "https_port": 443,
+    "ssl_enabled": true,
+    "ssl_cert_path": null,
+    "ssl_key_path": null
+  }
+```
+
+### 1. HTTP-to-HTTPS Dual Port Redirection
+When `"ssl_enabled"` is set to `true`:
+- The main secure dashboard runs on your `"https_port"` (default `443`).
+- A background **redirect server** automatically runs on your `"http_port"` (default `80`). 
+- If any device tries to connect via standard HTTP (e.g. typing `http://poolpi.local` or just `poolpi.local` on a phone browser), the server will immediately redirect them to the secure HTTPS port!
+
+### 2. Changing Ports (e.g. Non-Sudo Ports)
+If you don't want to run the web server as administrator, you can change the ports to values above `1024` (e.g., HTTP `8080` and HTTPS `8443`):
+```json
+  "web": {
+    "http_port": 8080,
+    "https_port": 8443,
+    "ssl_enabled": true
+  }
+```
+
+*⚠️ **Linux Privilege Note (Sudo / Root)**: On Linux and Raspberry Pi, binding to ports below `1024` (like standard web ports `80` and `443`) is restricted to the root user. If you use ports `80` and `443`, you must run your script with `sudo` (e.g., `sudo venv/bin/python app.py`) or configure your systemd service to run as `User=root` instead of `User=scott`.*
+
+### 3. SSL/HTTPS Certificate Options
+- **Option A: Auto-generated Adhoc Certificates (Zero Config)**
+  - Keep `"ssl_cert_path"` and `"ssl_key_path"` as `null` (or `None` in python default config).
+  - The server will automatically generate a self-signed SSL certificate on the fly using `pyopenssl` when starting! *(Note: Since it is self-signed, your browser will show a standard certificate warning when you first connect; you can safely click "Advanced -> Proceed" or bypass it).*
+  
+- **Option B: Using Your Own Custom Certificates (No Warnings)**
+  - Set `"ssl_enabled"` to `true`.
+  - Enter the absolute paths to your custom certificate and private key files:
+    ```json
+    "ssl_cert_path": "/home/scott/poolpi/cert.pem",
+    "ssl_key_path": "/home/scott/poolpi/key.pem"
+    ```
 
 ---
 
@@ -103,7 +152,7 @@ To make sure the pump controller starts automatically when the Raspberry Pi boot
    sudo nano /etc/systemd/system/poolpump.service
    ```
 
-2. Paste the following configuration (replace `/home/pi` with your actual directory path if different):
+2. Paste the following configuration (tailored here for your username `scott` and directory `/home/scott/poolpi`):
    ```ini
    [Unit]
    Description=Century GreenLink Pool Pump Controller
@@ -111,9 +160,10 @@ To make sure the pump controller starts automatically when the Raspberry Pi boot
 
    [Service]
    Type=simple
-   User=pi
-   WorkingDirectory=/home/pi
-   ExecStart=/home/pi/venv/bin/python /home/pi/app.py
+   # Note: Running on ports below 1024 (like 80 & 443) requires root privileges
+   User=root
+   WorkingDirectory=/home/scott/poolpi
+   ExecStart=/home/scott/poolpi/venv/bin/python /home/scott/poolpi/app.py
    Restart=on-failure
    RestartSec=5
 

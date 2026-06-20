@@ -67,6 +67,13 @@ class ConfigManager:
     def _get_default_config(self) -> dict:
         return {
             "mode": "mock",
+            "web": {
+                "http_port": 80,
+                "https_port": 443,
+                "ssl_enabled": True,
+                "ssl_cert_path": None,
+                "ssl_key_path": None
+            },
             "serial": {
                 "port": "/dev/ttyUSB0",
                 "baudrate": 9600,
