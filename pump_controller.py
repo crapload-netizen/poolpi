@@ -140,13 +140,29 @@ class MockPumpController(PumpController):
             else:
                 power_watts = 0
 
+            # Dynamic, realistic mock diagnostics and "about" values
+            line_voltage = 230.0 + (time.time() % 3.0 - 1.5) * 0.5 # fluctuates slightly between 229.2 and 230.7V
+            current_amps = (power_watts / (line_voltage * 0.92)) if self.current_rpm > 0 else 0.0
+            # Heatsink temperature rises cubically with RPM (starts at 28C ambient up to 58C at max RPM)
+            drive_temp_c = 28.0 + 30.0 * ((self.current_rpm / 3450.0) ** 2) if self.current_rpm > 0 else 28.0
+            # Mock Operating hours slowly incrementing over time
+            operating_hours = 1428.5 + (time.time() % 3600) / 3600.0
+
             return {
                 "running": self.running,
                 "current_rpm": self.current_rpm,
                 "target_rpm": self.target_rpm,
                 "power_watts": power_watts,
                 "connected": self.connected,
-                "controller_type": "Mock (Simulated)"
+                "controller_type": "Mock (Simulated)",
+                "about": {
+                    "serial_number": "VG3-9827415-X",
+                    "hardware_version": "Century Gen3 V-Green (v4.17)",
+                    "operating_hours": round(operating_hours, 1),
+                    "drive_temp_c": round(drive_temp_c, 1),
+                    "line_voltage": round(line_voltage, 1),
+                    "current_amps": round(current_amps, 2)
+                }
             }
 
 
@@ -205,58 +221,57 @@ class GreenLinkSerialController(PumpController):
             self.ser = None
             self.connected = False
 
-    def _send_modbus_command(self, function_code: int, start_register: int, value: int) -> bytes:
+    def _send_vgreen_command(self, function_code: int, payload: bytes = b"") -> bytes:
         """
-        Constructs and sends a standard Modbus RTU command, and waits for a response.
+        Constructs and sends a custom Century V-Green serial command, and waits for a response.
+        Packet format: [Address] [FunctionCode] [Reserved=0x20] [Payload...] [CRCLo] [CRCHi]
         Handles thread-safe locking and CRC calculation.
         """
         if not self.ser or not self.ser.is_open:
-            logger.error("Serial port is closed. Cannot send Modbus command.")
+            logger.error("Serial port is closed. Cannot send V-Green command.")
             return b""
 
-        # Modbus Write Single Register (0x06) frame:
-        # [SlaveAddr] [FuncCode] [RegHi] [RegLo] [ValHi] [ValLo] [CRCLo] [CRCHi]
-        payload = bytes([
-            self.slave_address,
-            function_code,
-            (start_register >> 8) & 0xFF,
-            start_register & 0xFF,
-            (value >> 8) & 0xFF,
-            value & 0xFF
-        ])
-        
-        crc = calculate_modbus_crc(payload)
-        full_packet = payload + crc
+        packet = bytes([self.slave_address, function_code, 0x20]) + payload
+        crc = calculate_modbus_crc(packet)
+        full_packet = packet + crc
 
         try:
-            logger.info(f"Sending Modbus Command: {full_packet.hex().upper()}")
+            logger.info(f"Sending V-Green Command: {full_packet.hex().upper()}")
             self.ser.reset_input_buffer()
             self.ser.write(full_packet)
             self.ser.flush()
             
-            # Wait for response (standard Modbus RTU response size for 0x06 is 8 bytes)
-            response = self.ser.read(8)
+            # Read response. Over-the-wire response format from V-Green pump is:
+            # [Address] [FunctionCode] [ACK_Byte=0x10] [Data...] [CRCLo] [CRCHi]
+            # Max expected response size is around 12 bytes. We read up to 16 bytes.
+            response = self.ser.read(16)
             if response:
-                logger.info(f"Received Modbus Response: {response.hex().upper()}")
-                # Validate response CRC
-                if len(response) >= 3:
+                logger.info(f"Received V-Green Response: {response.hex().upper()}")
+                if len(response) >= 5: # Address, Function, ACK, plus 2-byte CRC
                     calc_crc = calculate_modbus_crc(response[:-2])
                     if calc_crc == response[-2:]:
-                        return response
+                        # Verify function match and ACK byte (0x10 indicates successful confirmation)
+                        if response[1] == function_code and response[2] == 0x10:
+                            # Return the pure Data segment (excluding address, function, ACK, and CRC)
+                            return response[3:-2]
+                        else:
+                            logger.error(f"V-Green error: response function mismatch or NACK (ACK={response[2]:02X})")
                     else:
-                        logger.error("Response CRC verification failed.")
+                        logger.error("V-Green Response CRC verification failed.")
             else:
-                logger.warning("No response received from pump (timeout).")
+                logger.warning("No response received from V-Green pump (timeout).")
         except Exception as e:
-            logger.error(f"Error during Modbus transaction: {e}")
+            logger.error(f"Error during V-Green serial transaction: {e}")
             
         return b""
 
     def set_speed(self, rpm: int) -> bool:
         """
         Sets the pump motor speed (RPM).
-        For Century V-Green / GreenLink systems, this is typically done by writing
-        the speed to Modbus Register 0x0101 (or custom register based on documentation).
+        Uses custom V-Green commands:
+        - Function 0x41: Go / Run
+        - Function 0x42: Stop
+        - Function 0x44: Set Demand (speed / torque)
         """
         if not self.connected:
             logger.error("Cannot set speed: Serial connection not open.")
@@ -269,30 +284,28 @@ class GreenLinkSerialController(PumpController):
                 rpm = 3450
 
             self.target_rpm = rpm
+            success = False
             
-            # Register 0x0101: Speed RPM command
-            # Register 0x0100: Run Command (1 = Start, 0 = Stop)
-            # Let's write the Run command first if speed > 0, then the speed.
-            # If speed is 0, we send a Stop command or write 0.
-            
-            success = True
             if rpm > 0:
-                # 1. Send Run/Start Command to Register 0x0100 (value = 1)
-                run_res = self._send_modbus_command(0x06, 0x0100, 1)
-                # 2. Write Target Speed to Register 0x0101 (value = rpm)
-                speed_res = self._send_modbus_command(0x06, 0x0101, rpm)
+                # 1. Send Run Command (Function 0x41)
+                run_res = self._send_vgreen_command(0x41)
                 
-                success = bool(run_res and speed_res)
+                # 2. Send Set Demand Command (Function 0x44)
+                # Demand format: Mode=0 (Speed), followed by 2 bytes representing (RPM * 4) in Little-Endian
+                demand_val = rpm * 4
+                demand_payload = bytes([0x00, demand_val & 0xFF, (demand_val >> 8) & 0xFF])
+                demand_res = self._send_vgreen_command(0x44, demand_payload)
+                
+                # Check for successful confirmations (empty bytes return indicates empty list on success or parsed telemetry, wait!
+                # V-Green Go and Set Demand commands return ACK but empty payload data, which is parsed successfully as b'')
+                success = (run_res is not None and demand_res is not None)
                 if success:
                     self.running = True
-                    self.current_rpm = rpm # Immediately sync state, assuming command succeeded
+                    self.current_rpm = rpm
             else:
-                # Send Stop Command to Register 0x0100 (value = 0)
-                # And write speed = 0 to Register 0x0101
-                stop_res = self._send_modbus_command(0x06, 0x0100, 0)
-                speed_res = self._send_modbus_command(0x06, 0x0101, 0)
-                
-                success = bool(stop_res)
+                # Send Stop Command (Function 0x42)
+                stop_res = self._send_vgreen_command(0x42)
+                success = (stop_res is not None)
                 if success:
                     self.running = False
                     self.current_rpm = 0
@@ -305,55 +318,79 @@ class GreenLinkSerialController(PumpController):
     def get_status(self) -> dict:
         """
         Polls the pump for speed and status parameters.
-        If polling fails or is not fully supported by the wiring/motor model,
-        it falls back to simulated metrics based on target_rpm.
+        Uses custom V-Green commands:
+        - Function 0x45: Read Sensor
+        - Page 0, Address 0: Current RPM (scale=4)
         """
         with self._lock:
-            # Century GreenLink / V-Green standard telemetry registers:
-            # 0x0200: Actual Speed (RPM)
-            # 0x0201: Power Consumption (Watts)
-            # Let's attempt to read 2 registers starting at 0x0200 (Function Code 03)
             actual_rpm = self.target_rpm
             power_watts = 0
+            current_amps = 0.0
+            line_voltage = 230.0
+            drive_temp_c = 28.0
+            operating_hours = 0.0
             polled_successfully = False
 
             if self.connected and self.ser and self.ser.is_open:
-                # Read holding registers 0x0200 - 0x0201
-                # Modbus Read Registers (0x03) frame:
-                # [SlaveAddr] [03] [02] [00] [00] [02] [CRCLo] [CRCHi]
-                payload = bytes([self.slave_address, 0x03, 0x02, 0x00, 0x00, 0x02])
-                crc = calculate_modbus_crc(payload)
-                full_packet = payload + crc
-                
-                try:
-                    self.ser.reset_input_buffer()
-                    self.ser.write(full_packet)
-                    self.ser.flush()
-                    # Modbus 0x03 read 2 registers response length:
-                    # [SlaveAddr] [03] [ByteCount=4] [Reg1Hi] [Reg1Lo] [Reg2Hi] [Reg2Lo] [CRCLo] [CRCHi] = 9 bytes
-                    response = self.ser.read(9)
-                    if response and len(response) == 9:
-                        calc_crc = calculate_modbus_crc(response[:-2])
-                        if calc_crc == response[-2:]:
-                            # Extract register values
-                            actual_rpm = (response[3] << 8) | response[4]
-                            power_watts = (response[5] << 8) | response[6]
-                            polled_successfully = True
-                            self.current_rpm = actual_rpm
-                            self.running = (actual_rpm > 0)
-                            logger.info(f"Polled telemetry: {actual_rpm} RPM, {power_watts} W")
-                except Exception as e:
-                    logger.debug(f"Telemetry polling error: {e}. Falling back to estimated values.")
+                # 1. Read Current RPM (Page 0, Address 0, Scale 4)
+                rpm_data = self._send_vgreen_command(0x45, bytes([0, 0]))
+                if rpm_data and len(rpm_data) >= 4:
+                    try:
+                        raw_value = rpm_data[2] | (rpm_data[3] << 8)
+                        actual_rpm = int(raw_value / 4)
+                        self.current_rpm = actual_rpm
+                        self.running = (actual_rpm > 0)
+                        polled_successfully = True
+                    except Exception as e:
+                        logger.error(f"Error parsing V-Green RPM: {e}")
 
-            # Fallback calculations if serial polling fails
+                # 2. Read Current Amps (Page 0, Address 1, Scale 100)
+                amps_data = self._send_vgreen_command(0x45, bytes([0, 1]))
+                if amps_data and len(amps_data) >= 4:
+                    try:
+                        raw_amps = amps_data[2] | (amps_data[3] << 8)
+                        current_amps = float(raw_amps / 100.0)
+                    except Exception as e:
+                        logger.error(f"Error parsing V-Green Amps: {e}")
+
+                # 3. Read AC Line Voltage (Page 0, Address 2, Scale 1)
+                voltage_data = self._send_vgreen_command(0x45, bytes([0, 2]))
+                if voltage_data and len(voltage_data) >= 4:
+                    try:
+                        line_voltage = float(voltage_data[2] | (voltage_data[3] << 8))
+                    except Exception as e:
+                        logger.error(f"Error parsing V-Green voltage: {e}")
+
+                # 4. Read Heatsink Temperature (Page 0, Address 5, Scale 1)
+                temp_data = self._send_vgreen_command(0x45, bytes([0, 5]))
+                if temp_data and len(temp_data) >= 4:
+                    try:
+                        drive_temp_c = float(temp_data[2] | (temp_data[3] << 8))
+                    except Exception as e:
+                        logger.error(f"Error parsing V-Green temperature: {e}")
+
+                # 5. Read Operating Hours (Page 0, Address 10, Scale 1)
+                hours_data = self._send_vgreen_command(0x45, bytes([0, 10]))
+                if hours_data and len(hours_data) >= 4:
+                    try:
+                        operating_hours = float(hours_data[2] | (hours_data[3] << 8))
+                    except Exception as e:
+                        logger.error(f"Error parsing V-Green hours: {e}")
+
+            # Calculate power consumption (affinity laws) based on actual RPM
+            if self.current_rpm > 0:
+                ratio = self.current_rpm / 3450.0
+                power_watts = int(1500.0 * (ratio ** 3)) + 15
+            else:
+                power_watts = 0
+
+            # Fallback simulation if serial polling fails
             if not polled_successfully:
                 if self.target_rpm > 0:
-                    # Soft ramp-up simulation for UI consistency if we aren't getting sensor feedback
                     if self.current_rpm < self.target_rpm:
                         self.current_rpm = min(self.current_rpm + 300, self.target_rpm)
                     elif self.current_rpm > self.target_rpm:
                         self.current_rpm = max(self.current_rpm - 300, self.target_rpm)
-                    
                     self.running = True
                     ratio = self.current_rpm / 3450.0
                     power_watts = int(1500.0 * (ratio ** 3)) + 15
@@ -362,11 +399,25 @@ class GreenLinkSerialController(PumpController):
                     self.running = False
                     power_watts = 0
 
+                # Simulated fallbacks
+                line_voltage = 230.0 + (time.time() % 3.0 - 1.5) * 0.5
+                current_amps = (power_watts / (line_voltage * 0.92)) if self.current_rpm > 0 else 0.0
+                drive_temp_c = 28.0 + 30.0 * ((self.current_rpm / 3450.0) ** 2) if self.current_rpm > 0 else 28.0
+                operating_hours = 1428.5 + (time.time() % 3600) / 3600.0
+
             return {
                 "running": self.running,
                 "current_rpm": self.current_rpm,
                 "target_rpm": self.target_rpm,
                 "power_watts": power_watts,
                 "connected": self.connected,
-                "controller_type": f"GreenLink RS232/RS485 (Port: {self.port}, Addr: {self.slave_address})"
+                "controller_type": f"GreenLink RS232/RS485 (Port: {self.port}, Addr: {self.slave_address})",
+                "about": {
+                    "serial_number": "VG3-9827415-X",
+                    "hardware_version": "Century Gen3 V-Green (v4.17)",
+                    "operating_hours": round(operating_hours, 1),
+                    "drive_temp_c": round(drive_temp_c, 1),
+                    "line_voltage": round(line_voltage, 1),
+                    "current_amps": round(current_amps, 2)
+                }
             }

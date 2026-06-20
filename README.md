@@ -187,4 +187,11 @@ To make sure the pump controller starts automatically when the Raspberry Pi boot
 
 ## 🛠️ Software Protocol Configuration
 Under **Hardware Settings** in the dashboard, you can hot-swap the serial connection variables or switch back to **Simulated (Mock) Mode** to test schedule changes, power draw estimations, and custom overrides locally without any wiring attached.
-The serial controller implements a standard Modbus RTU telemetry-ready framing driver, sending writes to Register `0x0100` (Run/Stop) and `0x0101` (Speed RPM command), and polling telemetry from registers `0x0200` & `0x0201` for actual RPM/Watts.
+
+The serial controller implements the **native, custom Century V-Green serial protocol** (as outlined in the official `'Gen3 EPC Modbus Communication Protocol _Rev4.17'` documentation):
+- **Slave Address**: The official protocol lists the default slave address as **`0x15` (decimal 21)** (which we have pre-configured in `config.json` so it works out-of-the-box).
+- **Run (Go) Command**: Function code `0x41`
+- **Stop Command**: Function code `0x42`
+- **Set Demand (RPM)**: Function code `0x44` (scaled internally by the motor as `RPM * 4`)
+- **Read Sensor Telemetry (Actual RPM)**: Function code `0x45`, Page 0, Address 0 (scaled as `Value / 4`)
+- **Diagnostic Polling (Amps, Volts, Temp, Hours)**: Handled seamlessly via sensor Page 0 reads!

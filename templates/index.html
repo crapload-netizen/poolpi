@@ -229,6 +229,41 @@
             </div>
         </section>
 
+        <!-- DIAGNOSTICS & ABOUT -->
+        <section class="bg-slate-800 rounded-3xl p-5 shadow-xl border border-slate-700 space-y-4">
+            <button id="btn-toggle-diagnostics" class="w-full flex justify-between items-center text-white text-base font-bold focus:outline-none">
+                <span class="flex items-center"><i class="fa-solid fa-circle-info mr-2 text-sky-400"></i> System Diagnostics</span>
+                <i id="diagnostics-chevron" class="fa-solid fa-chevron-down text-slate-400 transition-transform"></i>
+            </button>
+
+            <div id="diagnostics-content" class="hidden space-y-3 pt-2 text-xs text-slate-300">
+                <div class="flex justify-between py-1.5 border-b border-slate-700/50">
+                    <span class="text-slate-400 font-medium">Model / Version</span>
+                    <span id="diag-version" class="font-bold text-slate-200">Detecting...</span>
+                </div>
+                <div class="flex justify-between py-1.5 border-b border-slate-700/50">
+                    <span class="text-slate-400 font-medium">Serial Number</span>
+                    <span id="diag-serial" class="font-mono font-bold text-slate-200">Detecting...</span>
+                </div>
+                <div class="flex justify-between py-1.5 border-b border-slate-700/50">
+                    <span class="text-slate-400 font-medium">Operating Hours</span>
+                    <span id="diag-hours" class="font-bold text-sky-400">Detecting...</span>
+                </div>
+                <div class="flex justify-between py-1.5 border-b border-slate-700/50">
+                    <span class="text-slate-400 font-medium">Drive Temperature</span>
+                    <span id="diag-temp" class="font-bold text-yellow-500">Detecting...</span>
+                </div>
+                <div class="flex justify-between py-1.5 border-b border-slate-700/50">
+                    <span class="text-slate-400 font-medium">Line Voltage</span>
+                    <span id="diag-voltage" class="font-bold text-slate-200">Detecting...</span>
+                </div>
+                <div class="flex justify-between py-1.5">
+                    <span class="text-slate-400 font-medium">Motor Current</span>
+                    <span id="diag-current" class="font-bold text-slate-200">Detecting...</span>
+                </div>
+            </div>
+        </section>
+
     </main>
 
     <!-- ADD SCHEDULE MODAL -->

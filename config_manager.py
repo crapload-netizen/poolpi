@@ -78,7 +78,7 @@ class ConfigManager:
                 "port": "/dev/ttyUSB0",
                 "baudrate": 9600,
                 "timeout": 1.0,
-                "slave_address": 1
+                "slave_address": 21
             },
             "presets": [
                 {"id": 1, "name": "Eco Low", "rpm": 1200, "estimated_watts": 110},

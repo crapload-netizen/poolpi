@@ -48,6 +48,21 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     document.getElementById("btn-save-settings").addEventListener("click", saveHardwareSettings);
+
+    // Diagnostics Toggle
+    const btnToggleDiagnostics = document.getElementById("btn-toggle-diagnostics");
+    const diagnosticsContent = document.getElementById("diagnostics-content");
+    const diagnosticsChevron = document.getElementById("diagnostics-chevron");
+    btnToggleDiagnostics.addEventListener("click", () => {
+        const isHidden = diagnosticsContent.classList.contains("hidden");
+        if (isHidden) {
+            diagnosticsContent.classList.remove("hidden");
+            diagnosticsChevron.classList.add("rotate-180");
+        } else {
+            diagnosticsContent.classList.add("hidden");
+            diagnosticsChevron.classList.remove("rotate-180");
+        }
+    });
 });
 
 // Fetch current telemetry and configurations from the Flask server
@@ -124,6 +139,21 @@ function updateUI(data) {
 
     // 6. Prepopulate Settings Inputs if not already opened/focused
     prepopulateSettings(data);
+
+    // 7. Update System Diagnostics Details
+    if (state.about) {
+        document.getElementById("diag-version").textContent = state.about.hardware_version || "N/A";
+        document.getElementById("diag-serial").textContent = state.about.serial_number || "N/A";
+        document.getElementById("diag-hours").textContent = `${state.about.operating_hours || 0} Hrs`;
+        
+        // Drive Temp (convert C to F)
+        const tempC = state.about.drive_temp_c || 0;
+        const tempF = Math.round(tempC * 9.0 / 5.0 + 32.0);
+        document.getElementById("diag-temp").textContent = `${tempC}°C / ${tempF}°F`;
+        
+        document.getElementById("diag-voltage").textContent = `${state.about.line_voltage || 0} V`;
+        document.getElementById("diag-current").textContent = `${state.about.current_amps || 0} Amps`;
+    }
 }
 
 // Show offline UI when connection to backend Flask server is lost

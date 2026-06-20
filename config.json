@@ -64,11 +64,11 @@
     "start_time": null
   },
   "pump_state": {
-    "running": false,
-    "current_rpm": 0,
-    "target_rpm": 0,
-    "power_watts": 0,
-    "mode": "Off (No Active Schedule)",
+    "running": true,
+    "current_rpm": 2200,
+    "target_rpm": 2200,
+    "power_watts": 403,
+    "mode": "Schedule: Morning Run",
     "connected": true,
     "controller_type": "Mock (Simulated)"
   }
