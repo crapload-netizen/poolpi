@@ -1,0 +1,11 @@
+# Flask Architecture Map
+- Main entry point: `app.py` in the root directory.
+- All backend routing, logic, and server setup live directly in `app.py` or neighboring root `.py` files.
+- UI layouts are strictly in `/templates/` and static assets are in `/static/`.
+
+# Strict Gemini Token-Saving Constraints
+- DO NOT use `list_files`, `find_files`, or global `search_grep`. The workspace contains only ~14 files.
+- For backend logic or API route changes, go directly to `app.py`.
+- For layout changes, go directly to `/templates/`.
+- Never open or read `hardware_setup.md` or `readme.md` unless explicitly commanded to do so.
+- Work silently: Make direct edits instead of asking permission over multiple turns.

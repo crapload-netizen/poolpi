@@ -96,6 +96,8 @@ class ConfigManager:
                 "duration_minutes": 0,
                 "start_time": None
             },
+            "normal_polling_interval_ms": 1500, # Default normal polling rate (1.5 seconds)
+            "fast_polling_interval_ms": 500,    # Default fast polling rate (0.5 seconds) after user interaction
             "pump_state": {
                 "running": False,
                 "current_rpm": 0,

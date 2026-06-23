@@ -58,18 +58,29 @@
     }
   ],
   "override": {
-    "active": false,
+    "active": true,
     "rpm": 2200,
     "duration_minutes": 5,
-    "start_time": null
+    "start_time": 1782172406.3185277
   },
   "pump_state": {
     "running": true,
-    "current_rpm": 2200,
+    "current_rpm": 1200,
     "target_rpm": 2200,
-    "power_watts": 403,
-    "mode": "Schedule: Morning Run",
+    "power_watts": 78,
+    "mode": "Manual Override (4m remaining)",
     "connected": true,
-    "controller_type": "Mock (Simulated)"
+    "controller_type": "GreenLink RS232/RS485 (Port: MOCK, Addr: 1)",
+    "serial_connection_active": false,
+    "serial_connection_error": null,
+    "pump_responded_recently": true,
+    "about": {
+      "serial_number": "VG3-9827415-X",
+      "hardware_version": "Century Gen3 V-Green (v4.17)",
+      "operating_hours": 1429.4,
+      "drive_temp_c": 31.6,
+      "line_voltage": 230.4,
+      "current_amps": 0.37
+    }
   }
 }

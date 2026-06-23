@@ -19,6 +19,10 @@ config_manager = ConfigManager()
 controller = None
 scheduler = None
 
+# Default polling intervals
+DEFAULT_NORMAL_POLLING_MS = 1500
+DEFAULT_FAST_POLLING_MS = 500
+
 def start_http_redirect_server(http_port: int, https_port: int):
     """
     Starts a minimal background Flask application on the HTTP port
@@ -72,6 +76,12 @@ def initialize_system():
     config = config_manager.load()
     mode = config.get("mode", "mock")
     
+    # Update pump_state with current polling intervals
+    config_manager.update_multiple({
+        "normal_polling_interval_ms": config.get("normal_polling_interval_ms", DEFAULT_NORMAL_POLLING_MS),
+        "fast_polling_interval_ms": config.get("fast_polling_interval_ms", DEFAULT_FAST_POLLING_MS)
+    })
+    
     # 4. Instantiate appropriate controller
     if mode == "serial":
         serial_cfg = config.get("serial", {})
@@ -98,13 +108,18 @@ def initialize_system():
 @app.route("/")
 def index():
     """Render the dashboard page."""
-    return render_template("index.html")
+    return render_template("index.html", config=config_manager.get_all())
 
 
 @app.route("/api/status", methods=["GET"])
 def get_status():
     """Returns the full runtime status and configurations."""
     config = config_manager.get_all()
+    
+    # Add polling intervals to the status response for frontend to use
+    config["normal_polling_interval_ms"] = config_manager.get("normal_polling_interval_ms", DEFAULT_NORMAL_POLLING_MS)
+    config["fast_polling_interval_ms"] = config_manager.get("fast_polling_interval_ms", DEFAULT_FAST_POLLING_MS)
+    
     return jsonify(config)
 
 
@@ -251,15 +266,21 @@ def update_settings():
     if presets:
         # Update user custom presets
         updates["presets"] = presets
-        
+
+    # Update polling intervals if provided
+    if "normal_polling_interval_ms" in data:
+        updates["normal_polling_interval_ms"] = int(data.get("normal_polling_interval_ms"))
+    if "fast_polling_interval_ms" in data:
+        updates["fast_polling_interval_ms"] = int(data.get("fast_polling_interval_ms"))
+         
     if updates:
         config_manager.update_multiple(updates)
         logger.info(f"Settings updated: {updates}")
-        
+         
     if reload_needed:
         logger.info("Hot-reloading pump controller due to hardware/mode configuration change...")
         initialize_system()
-        
+         
     return jsonify({"success": True, "config": config_manager.get_all(), "reloaded": reload_needed})
 
 

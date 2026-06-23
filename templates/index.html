@@ -49,7 +49,7 @@
             </div>
             <div id="connection-badge" class="flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-700 text-slate-300">
                 <span class="h-2 w-2 rounded-full bg-slate-400"></span>
-                <span>Connecting...</span>
+                <span id="connection-label">Connecting...</span>
             </div>
         </div>
     </header>
@@ -155,6 +155,10 @@
                         <i class="fa-solid fa-play"></i>
                         <span>SET SPEED</span>
                     </button>
+                    <button id="btn-return-to-schedule" class="bg-slate-700 hover:bg-slate-600 text-slate-200 border border-slate-600 rounded-2xl py-3 text-sm font-bold tracking-wide transition flex items-center justify-center space-x-1.5 mt-3">
+                        <i class="fa-solid fa-calendar-days"></i>
+                        <span>RETURN TO SCHEDULE</span>
+                    </button>
                 </div>
             </div>
         </section>
@@ -238,12 +242,20 @@
 
             <div id="diagnostics-content" class="hidden space-y-3 pt-2 text-xs text-slate-300">
                 <div class="flex justify-between py-1.5 border-b border-slate-700/50">
+                    <span class="text-slate-400 font-medium">Serial Connection</span>
+                    <span id="diag-serial-status" class="font-bold text-slate-200">Detecting...</span>
+                </div>
+                <div class="flex justify-between py-1.5 border-b border-slate-700/50">
+                    <span class="text-slate-400 font-medium">Pump Response</span>
+                    <span id="diag-pump-response" class="font-bold text-slate-200">Detecting...</span>
+                </div>
+                <div class="flex justify-between py-1.5 border-b border-slate-700/50">
                     <span class="text-slate-400 font-medium">Model / Version</span>
-                    <span id="diag-version" class="font-bold text-slate-200">Detecting...</span>
+                    <span id="diag-version-about" class="font-bold text-slate-200">Detecting...</span>
                 </div>
                 <div class="flex justify-between py-1.5 border-b border-slate-700/50">
                     <span class="text-slate-400 font-medium">Serial Number</span>
-                    <span id="diag-serial" class="font-mono font-bold text-slate-200">Detecting...</span>
+                    <span id="diag-serial-about" class="font-mono font-bold text-slate-200">Detecting...</span>
                 </div>
                 <div class="flex justify-between py-1.5 border-b border-slate-700/50">
                     <span class="text-slate-400 font-medium">Operating Hours</span>
@@ -270,7 +282,7 @@
     <div id="schedule-modal" class="fixed inset-0 bg-black/60 z-50 flex items-center justify-center px-4 hidden">
         <div class="bg-slate-800 rounded-3xl w-full max-w-sm border border-slate-700 p-6 shadow-2xl space-y-4">
             <div class="flex justify-between items-center border-b border-slate-700 pb-3">
-                <h3 class="text-white text-base font-bold"><i class="fa-solid fa-clock text-sky-400 mr-1.5"></i> Add Schedule</h3>
+                <h3 class="text-white text-base font-bold"><i class="fa-solid fa-clock text-sky-400 mr-1.5"></i> <span id="modal-title-text">Add Schedule</span></h3>
                 <button id="btn-close-modal" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
             </div>
             
@@ -303,6 +315,10 @@
     </div>
 
     <!-- Frontend Script Loading -->
+    <script>
+        // This object is populated by Flask to pass initial config data to the frontend
+        window.appConfig = {{ config | tojson }};
+    </script>
     <script src="/static/js/app.js"></script>
 </body>
 </html>

@@ -48,16 +48,18 @@ class PumpScheduler:
         Handles overnight schedules (e.g., 22:00 to 04:00) robustly.
         """
         try:
-            current_hm = current_time.strftime("%H:%M")
-            start = datetime.strptime(start_str, "%H:%M").strftime("%H:%M")
-            end = datetime.strptime(end_str, "%H:%M").strftime("%H:%M")
+            # Parse times once to datetime.time objects for robust comparison
+            current_t = current_time.time()
+            start_t = datetime.strptime(start_str, "%H:%M").time()
+            end_t = datetime.strptime(end_str, "%H:%M").time()
             
-            if start <= end:
+            if start_t <= end_t:
                 # Normal daytime schedule: e.g. 08:00 to 12:00
-                return start <= current_hm < end
+                return start_t <= current_t < end_t
             else:
                 # Overnight schedule: e.g. 22:00 to 04:00 (crosses midnight)
-                return current_hm >= start or current_hm < end
+                # Active if current time is after start OR before end
+                return current_t >= start_t or current_t < end_t
         except Exception as e:
             logger.error(f"Error parsing time range ({start_str} - {end_str}): {e}")
             return False
@@ -131,7 +133,11 @@ class PumpScheduler:
                     "power_watts": live_status.get("power_watts", 0),
                     "mode": active_mode,
                     "connected": live_status.get("connected", False),
-                    "controller_type": live_status.get("controller_type", "Unknown")
+                    "controller_type": live_status.get("controller_type", "Unknown"),
+                    "serial_connection_active": live_status.get("serial_connection_active", False),
+                    "serial_connection_error": live_status.get("serial_connection_error", None),
+                    "pump_responded_recently": live_status.get("pump_responded_recently", False),
+                    "about": live_status.get("about", {})
                 }
                 
                 # Update the state metadata in config_manager

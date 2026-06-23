@@ -3,11 +3,8 @@ let currentConfig = null;
 let selectedSettingsMode = "mock"; // default
 
 document.addEventListener("DOMContentLoaded", () => {
-    // Initial fetch of pump status and config
+    // Initial fetch of pump status and config. This will also start polling.
     fetchStatus();
-    
-    // Poll status every 1.5 seconds for live telemetry
-    setInterval(fetchStatus, 1500);
 
     // Setup manual control slider
     const customRpmSlider = document.getElementById("custom-rpm");
@@ -17,14 +14,89 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     // Control Buttons
-    document.getElementById("btn-apply").addEventListener("click", applyManualSpeed);
-    document.getElementById("btn-stop").addEventListener("click", stopPump);
+    document.getElementById("btn-apply").addEventListener("click", () => handleControlAction(applyManualSpeed));
+    document.getElementById("btn-stop").addEventListener("click", () => handleControlAction(stopPump));
+    document.getElementById("btn-return-to-schedule").addEventListener("click", () => handleControlAction(returnToSchedule));
+
+    // Setup for enabling/disabling buttons for UI feedback
+    const controlButtons = [
+        document.getElementById("btn-apply"),
+        document.getElementById("btn-stop"),
+        document.getElementById("btn-return-to-schedule")
+    ];
+
+    function disableControlButtons() {
+        controlButtons.forEach(button => {
+            button.disabled = true;
+            button.classList.add("opacity-50", "cursor-not-allowed");
+        });
+    }
+
+    function enableControlButtons() {
+        controlButtons.forEach(button => {
+            button.disabled = false;
+            button.classList.remove("opacity-50", "cursor-not-allowed");
+        });
+    }
+
+    // General handler for control actions to provide immediate UI feedback
+    async function handleControlAction(actionFunction) {
+        disableControlButtons();
+        // Optionally show a temporary message or spinner
+        // For now, we'll just disable buttons and rely on fast polling
+
+        try {
+            await actionFunction(); // Execute the actual control function
+        } finally {
+            // Re-enable buttons after a short delay or after a status update confirms completion
+            // For now, re-enable after a fixed delay and fast polling will update status
+            setTimeout(() => {
+                enableControlButtons();
+                // Optionally revert to normal polling here if not handled by fetchStatus
+            }, 2000); // Re-enable after 2 seconds
+            
+            // Immediately start fast polling
+            startFastPolling();
+        }
+    }
+
+    let pollingIntervalId = null;
+    let normalPollingRate = window.appConfig.normal_polling_interval_ms || 1500;
+    let fastPollingRate = window.appConfig.fast_polling_interval_ms || 500;
+    let currentPollingRate = normalPollingRate; 
+
+    function startPolling(interval) {
+        if (pollingIntervalId) clearInterval(pollingIntervalId);
+        currentPollingRate = interval;
+        pollingIntervalId = setInterval(fetchStatus, currentPollingRate);
+        console.log(`Polling started with interval: ${currentPollingRate}ms`);
+    }
+
+    function startFastPolling() {
+        // Use a faster polling rate for a short duration after a command
+        startPolling(fastPollingRate); 
+        // After a few seconds, revert to normal polling
+        setTimeout(() => {
+            if (currentPollingRate === fastPollingRate) { 
+                startPolling(normalPollingRate); 
+            }
+        }, normalPollingRate * 3); // Revert after 3 normal polling intervals
+    }
+
+    // Initial polling start (call fetchStatus once, which will then set up the interval)
+    // This ensures currentConfig is loaded before initial setup of polling
+    // No explicit startPolling call here, as fetchStatus will trigger it.
+
+
+    // Modal Control
 
     // Modal Control
     const schedModal = document.getElementById("schedule-modal");
     document.getElementById("btn-add-sched-modal").addEventListener("click", () => {
         document.getElementById("schedule-form").reset();
         document.getElementById("sched-form-id").value = "";
+        const modalTitle = document.getElementById("modal-title-text");
+        if (modalTitle) modalTitle.textContent = "Add Schedule";
         schedModal.classList.remove("hidden");
     });
     document.getElementById("btn-close-modal").addEventListener("click", () => {
@@ -87,17 +159,37 @@ function updateUI(data) {
     // 1. Connection & Controller Badge
     const connBadge = document.getElementById("connection-badge");
     const connDot = connBadge.querySelector("span");
-    const connLabel = connBadge.querySelector("span:last-child");
-    
-    if (state.connected) {
-        connDot.className = "h-2.5 w-2.5 rounded-full bg-green-500 animate-pulse";
-        connBadge.className = "flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-green-500/10 border border-green-500/20 text-green-400";
-        connLabel.textContent = data.mode === "serial" ? "Serial Port OK" : "Simulating";
+    const connectionLabel = document.getElementById("connection-label");
+
+    // Update connection status in header (more detailed for serial mode)
+    if (data.mode === "serial") {
+        if (state.serial_connection_active) {
+            connectionLabel.textContent = state.pump_responded_recently ? "Serial Port OK" : "Serial No Pump";
+            if (state.pump_responded_recently) {
+                connDot.className = "h-2.5 w-2.5 rounded-full bg-green-500 animate-pulse";
+                connBadge.className = "flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-green-500/10 border border-green-500/20 text-green-400";
+            } else {
+                connDot.className = "h-2.5 w-2.5 rounded-full bg-yellow-500 animate-pulse";
+                connBadge.className = "flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-yellow-500/10 border border-yellow-500/20 text-yellow-400";
+            }
+        } else {
+            connectionLabel.textContent = `Serial Error: ${state.serial_connection_error || "Unknown"}`;
+            connDot.className = "h-2.5 w-2.5 rounded-full bg-red-500";
+            connBadge.className = "flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-red-500/10 border border-red-500/20 text-red-400";
+        }
     } else {
-        connDot.className = "h-2.5 w-2.5 rounded-full bg-red-500";
-        connBadge.className = "flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-red-500/10 border border-red-500/20 text-red-400";
-        connLabel.textContent = "Hardware Offline";
+        // Mock mode or not connected fallback
+        connectionLabel.textContent = state.connected ? "Simulating" : "Hardware Offline";
+        if (state.connected) {
+            connDot.className = "h-2.5 w-2.5 rounded-full bg-green-500 animate-pulse";
+            connBadge.className = "flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-green-500/10 border border-green-500/20 text-green-400";
+        } else {
+            connDot.className = "h-2.5 w-2.5 rounded-full bg-red-500";
+            connBadge.className = "flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-red-500/10 border border-red-500/20 text-red-400";
+        }
     }
+
+    // 2. Status Badge & Run State
 
     // 2. Status Badge & Run State
     const stateBadge = document.getElementById("state-badge");
@@ -142,17 +234,49 @@ function updateUI(data) {
 
     // 7. Update System Diagnostics Details
     if (state.about) {
-        document.getElementById("diag-version").textContent = state.about.hardware_version || "N/A";
-        document.getElementById("diag-serial").textContent = state.about.serial_number || "N/A";
-        document.getElementById("diag-hours").textContent = `${state.about.operating_hours || 0} Hrs`;
+        const diagVersion = document.getElementById("diag-version-about");
+        if (diagVersion) diagVersion.textContent = state.about.hardware_version || "N/A";
+
+        const diagSerial = document.getElementById("diag-serial-about");
+        if (diagSerial) diagSerial.textContent = state.about.serial_number || "N/A";
+
+        const diagHours = document.getElementById("diag-hours");
+        if (diagHours) diagHours.textContent = `${state.about.operating_hours || 0} Hrs`;
         
         // Drive Temp (convert C to F)
         const tempC = state.about.drive_temp_c || 0;
         const tempF = Math.round(tempC * 9.0 / 5.0 + 32.0);
-        document.getElementById("diag-temp").textContent = `${tempC}°C / ${tempF}°F`;
+        const diagTemp = document.getElementById("diag-temp");
+        if (diagTemp) diagTemp.textContent = `${tempC}°C / ${tempF}°F`;
         
-        document.getElementById("diag-voltage").textContent = `${state.about.line_voltage || 0} V`;
-        document.getElementById("diag-current").textContent = `${state.about.current_amps || 0} Amps`;
+        const diagVoltage = document.getElementById("diag-voltage");
+        if (diagVoltage) diagVoltage.textContent = `${state.about.line_voltage || 0} V`;
+
+        const diagCurrent = document.getElementById("diag-current");
+        if (diagCurrent) diagCurrent.textContent = `${state.about.current_amps || 0} Amps`;
+    }
+
+    // 8. Update Serial & Pump diagnostics labels
+    const diagSerialStatus = document.getElementById("diag-serial-status");
+    if (diagSerialStatus) {
+        if (state.serial_connection_active) {
+            diagSerialStatus.textContent = "Active";
+            diagSerialStatus.className = "font-bold text-green-400";
+        } else {
+            diagSerialStatus.textContent = "Offline";
+            diagSerialStatus.className = "font-bold text-red-400";
+        }
+    }
+
+    const diagPumpResponse = document.getElementById("diag-pump-response");
+    if (diagPumpResponse) {
+        if (state.pump_responded_recently) {
+            diagPumpResponse.textContent = "Responding";
+            diagPumpResponse.className = "font-bold text-green-400";
+        } else {
+            diagPumpResponse.textContent = "No Response";
+            diagPumpResponse.className = "font-bold text-yellow-400";
+        }
     }
 }
 
@@ -247,6 +371,10 @@ function renderSchedules(schedules, state) {
                          sched.enabled ? "translate-x-4" : "translate-x-1"
                      }"></span>
                  </button>
+                <!-- Edit Button -->
+                <button onclick="editSchedule('${sched.id}')" class="text-slate-500 hover:text-sky-400 p-1.5 transition text-xs">
+                    <i class="fa-solid fa-pencil"></i>
+                </button>
                 <!-- Delete Button -->
                 <button onclick="deleteSchedule('${sched.id}')" class="text-slate-500 hover:text-red-400 p-1.5 transition text-xs">
                     <i class="fa-solid fa-trash-can"></i>
@@ -355,6 +483,28 @@ async function stopPump() {
     }
 }
 
+// Return to Schedule by deactivating manual override
+async function returnToSchedule() {
+    try {
+        const response = await fetch("/api/override", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                active: false,
+                rpm: 0,
+                duration_minutes: 0
+            })
+        });
+        if (response.ok) {
+            fetchStatus();
+        } else {
+            alert("Failed to return to schedule. Make sure no active override is preventing it.");
+        }
+    } catch (err) {
+        alert("Error returning to schedule.");
+    }
+}
+
 // Toggle schedule enable status on/off
 async function toggleSchedule(id, enabled) {
     if (!currentConfig) return;
@@ -382,6 +532,24 @@ async function toggleSchedule(id, enabled) {
     }
 }
 
+// Open schedule modal for editing
+function editSchedule(id) {
+    if (!currentConfig || !currentConfig.schedules) return;
+    const sched = currentConfig.schedules.find(s => s.id === id);
+    if (!sched) return;
+
+    const modalTitle = document.getElementById("modal-title-text");
+    if (modalTitle) modalTitle.textContent = "Edit Schedule";
+    
+    document.getElementById("sched-form-id").value = sched.id;
+    document.getElementById("sched-name").value = sched.name;
+    document.getElementById("sched-start").value = sched.start_time;
+    document.getElementById("sched-end").value = sched.end_time;
+    document.getElementById("sched-rpm").value = sched.rpm;
+
+    document.getElementById("schedule-modal").classList.remove("hidden");
+}
+
 // Delete schedule by ID
 async function deleteSchedule(id) {
     if (!confirm("Are you sure you want to delete this schedule?")) return;
@@ -406,6 +574,14 @@ async function saveSchedule(e) {
     const endTime = document.getElementById("sched-end").value;
     const rpm = document.getElementById("sched-rpm").value;
 
+    let enabled = true;
+    if (id && currentConfig && currentConfig.schedules) {
+        const existing = currentConfig.schedules.find(s => s.id === id);
+        if (existing) {
+            enabled = existing.enabled;
+        }
+    }
+
     try {
         const response = await fetch("/api/schedules", {
             method: "POST",
@@ -416,7 +592,7 @@ async function saveSchedule(e) {
                 start_time: startTime,
                 end_time: endTime,
                 rpm: parseInt(rpm),
-                enabled: true
+                enabled: enabled
             })
         });
         if (response.ok) {

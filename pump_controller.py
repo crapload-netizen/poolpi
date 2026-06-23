@@ -65,6 +65,13 @@ class MockPumpController(PumpController):
         self.last_update = time.time()
         self._lock = threading.Lock()
         
+        # Mock attributes for compatibility with GreenLink status format
+        self.port = "MOCK"
+        self.slave_address = 1
+        self.ser = None
+        self.connection_error = None
+        self.last_successful_response = time.time()
+        
         # Start a background state-updater thread to simulate RPM ramp-up/ramp-down
         self.update_thread = threading.Thread(target=self._simulation_loop, daemon=True)
         self.update_thread.start()
@@ -154,7 +161,10 @@ class MockPumpController(PumpController):
                 "target_rpm": self.target_rpm,
                 "power_watts": power_watts,
                 "connected": self.connected,
-                "controller_type": "Mock (Simulated)",
+                "controller_type": f"GreenLink RS232/RS485 (Port: {self.port}, Addr: {self.slave_address})",
+                "serial_connection_active": self.ser is not None and self.ser.is_open,
+                "serial_connection_error": getattr(self, "connection_error", None),
+                "pump_responded_recently": (time.time() - getattr(self, "last_successful_response", 0)) < 10, # within last 10 seconds
                 "about": {
                     "serial_number": "VG3-9827415-X",
                     "hardware_version": "Century Gen3 V-Green (v4.17)",
@@ -180,6 +190,8 @@ class GreenLinkSerialController(PumpController):
         self.ser = None
         self.target_rpm = 0
         self._lock = threading.Lock()
+        self.connection_error = None # Stores last connection error
+        self.last_successful_response = 0 # Timestamp of last successful pump response
         
         if serial is None:
             logger.warning("pyserial is not installed on this system! Serial connection will fail.")
@@ -202,12 +214,14 @@ class GreenLinkSerialController(PumpController):
                     timeout=self.timeout
                 )
                 self.connected = True
+                self.connection_error = None # Clear any previous error on success
                 logger.info(f"Successfully opened serial port {self.port}.")
                 return True
             except Exception as e:
-                logger.error(f"Failed to open serial port {self.port}: {e}")
+                logger.error(f"Failed to open serial port {self.port}: {e}", exc_info=True)
                 self.connected = False
                 self.ser = None
+                self.connection_error = str(e) # Store the error for reporting
                 return False
 
     def disconnect(self):
@@ -225,7 +239,7 @@ class GreenLinkSerialController(PumpController):
         """
         Constructs and sends a custom Century V-Green serial command, and waits for a response.
         Packet format: [Address] [FunctionCode] [Reserved=0x20] [Payload...] [CRCLo] [CRCHi]
-        Handles thread-safe locking and CRC calculation.
+        Handles thread-safe locking and CRC calculation with highly optimized dynamic length reading.
         """
         if not self.ser or not self.ser.is_open:
             logger.error("Serial port is closed. Cannot send V-Green command.")
@@ -241,25 +255,42 @@ class GreenLinkSerialController(PumpController):
             self.ser.write(full_packet)
             self.ser.flush()
             
-            # Read response. Over-the-wire response format from V-Green pump is:
-            # [Address] [FunctionCode] [ACK_Byte=0x10] [Data...] [CRCLo] [CRCHi]
-            # Max expected response size is around 12 bytes. We read up to 16 bytes.
-            response = self.ser.read(16)
-            if response:
-                logger.info(f"Received V-Green Response: {response.hex().upper()}")
-                if len(response) >= 5: # Address, Function, ACK, plus 2-byte CRC
-                    calc_crc = calculate_modbus_crc(response[:-2])
-                    if calc_crc == response[-2:]:
-                        # Verify function match and ACK byte (0x10 indicates successful confirmation)
-                        if response[1] == function_code and response[2] == 0x10:
-                            # Return the pure Data segment (excluding address, function, ACK, and CRC)
-                            return response[3:-2]
-                        else:
-                            logger.error(f"V-Green error: response function mismatch or NACK (ACK={response[2]:02X})")
-                    else:
-                        logger.error("V-Green Response CRC verification failed.")
+            # Read first 3 bytes (Address, Function, ACK) to determine response length dynamically
+            header = self.ser.read(3)
+            if not header or len(header) < 3:
+                logger.warning("No response received or incomplete header from V-Green pump (timeout).")
+                return b""
+
+            address, func, ack = header[0], header[1], header[2]
+            
+            # Determine how many remaining bytes to read based on the function code
+            # - For 0x45 (Read Sensor): response is 9 bytes total. We read 6 more bytes.
+            # - For others (0x41, 0x42, 0x44): response is 5 bytes total. We read 2 more bytes.
+            if func == 0x45:
+                remaining_bytes_count = 6
             else:
-                logger.warning("No response received from V-Green pump (timeout).")
+                remaining_bytes_count = 2
+
+            remaining = self.ser.read(remaining_bytes_count)
+            if not remaining or len(remaining) < remaining_bytes_count:
+                logger.warning(f"Incomplete response payload received. Expected {remaining_bytes_count} more bytes, got {len(remaining) if remaining else 0}")
+                return b""
+
+            response = header + remaining
+            logger.info(f"Received V-Green Response: {response.hex().upper()}")
+
+            calc_crc = calculate_modbus_crc(response[:-2])
+            if calc_crc == response[-2:]:
+                # Verify function match and ACK byte (0x10 indicates successful confirmation)
+                if response[1] == function_code and response[2] == 0x10:
+                    self.last_successful_response = time.time()
+                    self.connection_error = None # Clear any connection error as communication is successful!
+                    # Return the pure Data segment (excluding address, function, ACK, and CRC)
+                    return response[3:-2]
+                else:
+                    logger.error(f"V-Green error: response function mismatch or NACK (ACK={response[2]:02X})")
+            else:
+                logger.error("V-Green Response CRC verification failed.")
         except Exception as e:
             logger.error(f"Error during V-Green serial transaction: {e}")
             
@@ -330,52 +361,63 @@ class GreenLinkSerialController(PumpController):
             drive_temp_c = 28.0
             operating_hours = 0.0
             polled_successfully = False
+            
+            # Track if any valid data was received at all
+            pump_responded = False 
 
             if self.connected and self.ser and self.ser.is_open:
-                # 1. Read Current RPM (Page 0, Address 0, Scale 4)
+                # Try to get overall pump status by polling RPM. If this works, the pump is communicating.
                 rpm_data = self._send_vgreen_command(0x45, bytes([0, 0]))
-                if rpm_data and len(rpm_data) >= 4:
-                    try:
-                        raw_value = rpm_data[2] | (rpm_data[3] << 8)
-                        actual_rpm = int(raw_value / 4)
-                        self.current_rpm = actual_rpm
-                        self.running = (actual_rpm > 0)
-                        polled_successfully = True
-                    except Exception as e:
-                        logger.error(f"Error parsing V-Green RPM: {e}")
+                if rpm_data:
+                    pump_responded = True
+                    if len(rpm_data) >= 4:
+                        try:
+                            raw_value = rpm_data[2] | (rpm_data[3] << 8)
+                            actual_rpm = int(raw_value / 4)
+                            self.current_rpm = actual_rpm
+                            self.running = (actual_rpm > 0)
+                            polled_successfully = True
+                        except Exception as e:
+                            logger.error(f"Error parsing V-Green RPM: {e}")
+                
+                # Only attempt further polling if we got a response for RPM
+                if pump_responded:
+                    # 2. Read Current Amps (Page 0, Address 1, Scale 1000)
+                    amps_data = self._send_vgreen_command(0x45, bytes([0, 1]))
+                    if amps_data and len(amps_data) >= 4:
+                        try:
+                            raw_amps = amps_data[2] | (amps_data[3] << 8)
+                            current_amps = float(raw_amps / 1000.0)
+                        except Exception as e:
+                            logger.error(f"Error parsing V-Green Amps: {e}")
 
-                # 2. Read Current Amps (Page 0, Address 1, Scale 100)
-                amps_data = self._send_vgreen_command(0x45, bytes([0, 1]))
-                if amps_data and len(amps_data) >= 4:
-                    try:
-                        raw_amps = amps_data[2] | (amps_data[3] << 8)
-                        current_amps = float(raw_amps / 100.0)
-                    except Exception as e:
-                        logger.error(f"Error parsing V-Green Amps: {e}")
+                    # 3. Read AC Line Voltage (Page 1, Address 0x1F, Scale 1)
+                    voltage_data = self._send_vgreen_command(0x45, bytes([1, 0x1F]))
+                    if voltage_data and len(voltage_data) >= 4:
+                        try:
+                            line_voltage = float(voltage_data[2] | (voltage_data[3] << 8))
+                        except Exception as e:
+                            logger.error(f"Error parsing V-Green voltage: {e}")
 
-                # 3. Read AC Line Voltage (Page 0, Address 2, Scale 1)
-                voltage_data = self._send_vgreen_command(0x45, bytes([0, 2]))
-                if voltage_data and len(voltage_data) >= 4:
-                    try:
-                        line_voltage = float(voltage_data[2] | (voltage_data[3] << 8))
-                    except Exception as e:
-                        logger.error(f"Error parsing V-Green voltage: {e}")
+                    # 4. Read Heatsink Temperature (Page 0, Address 0x12, Scale 128)
+                    temp_data = self._send_vgreen_command(0x45, bytes([0, 0x12]))
+                    if temp_data and len(temp_data) >= 4:
+                        try:
+                            temp_raw = temp_data[2] | (temp_data[3] << 8)
+                            if temp_raw == 65535: # Century returns this for 'invalid' temp
+                                drive_temp_c = 0.0
+                            else:
+                                drive_temp_c = float(temp_raw / 128.0)
+                        except Exception as e:
+                            logger.error(f"Error parsing V-Green temperature: {e}")
 
-                # 4. Read Heatsink Temperature (Page 0, Address 5, Scale 1)
-                temp_data = self._send_vgreen_command(0x45, bytes([0, 5]))
-                if temp_data and len(temp_data) >= 4:
-                    try:
-                        drive_temp_c = float(temp_data[2] | (temp_data[3] << 8))
-                    except Exception as e:
-                        logger.error(f"Error parsing V-Green temperature: {e}")
-
-                # 5. Read Operating Hours (Page 0, Address 10, Scale 1)
-                hours_data = self._send_vgreen_command(0x45, bytes([0, 10]))
-                if hours_data and len(hours_data) >= 4:
-                    try:
-                        operating_hours = float(hours_data[2] | (hours_data[3] << 8))
-                    except Exception as e:
-                        logger.error(f"Error parsing V-Green hours: {e}")
+                    # 5. Read Operating Hours (Page 0, Address 10, Scale 1)
+                    hours_data = self._send_vgreen_command(0x45, bytes([0, 10]))
+                    if hours_data and len(hours_data) >= 4:
+                        try:
+                            operating_hours = float(hours_data[2] | (hours_data[3] << 8))
+                        except Exception as e:
+                            logger.error(f"Error parsing V-Green hours: {e}")
 
             # Calculate power consumption (affinity laws) based on actual RPM
             if self.current_rpm > 0:
@@ -412,6 +454,9 @@ class GreenLinkSerialController(PumpController):
                 "power_watts": power_watts,
                 "connected": self.connected,
                 "controller_type": f"GreenLink RS232/RS485 (Port: {self.port}, Addr: {self.slave_address})",
+                "serial_connection_active": self.ser is not None and self.ser.is_open,
+                "serial_connection_error": getattr(self, "connection_error", None),
+                "pump_responded_recently": (time.time() - getattr(self, "last_successful_response", 0)) < 10, # within last 10 seconds
                 "about": {
                     "serial_number": "VG3-9827415-X",
                     "hardware_version": "Century Gen3 V-Green (v4.17)",
